@@ -2,6 +2,8 @@ import { ServiceLayout } from "@/components/ServiceLayout";
 import { useTheme } from "@/components/ThemeContext";
 import { ThemedLayout } from "@/components/ThemedLayout";
 import { useToast } from "@/components/ToastContext";
+import { OrderRating } from "@/components/canteen/OrderRating";
+import { OrderLifecycle, rejectionLabel } from "@/src/canteen/orders";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import {
@@ -32,7 +34,7 @@ interface OrderItem {
   img?: string;
 }
 
-interface Order {
+interface Order extends OrderLifecycle {
   id: string;
   userId: string;
   items: OrderItem[];
@@ -78,7 +80,6 @@ const OrderHistory = () => {
             ...doc.data(),
           } as Order)
       );
-      console.log("fsdf", allOrders);
 
       // Filter for Past Orders only and Sort Newest First
       const pastOrders = allOrders
@@ -90,6 +91,7 @@ const OrderHistory = () => {
             "rejected",
             "pending",
             "preparing",
+            "delivering",
           ].includes(order.status.toLowerCase())
         )
         .sort((a, b) => {
@@ -256,6 +258,13 @@ const OrderHistory = () => {
             )}
           </View>
         </View>
+
+        {item.status === "rejected" && item.rejectionReason && (
+          <Text style={{ color: "#EF4444", marginBottom: 12 }}>
+            {rejectionLabel(item.rejectionReason)}
+          </Text>
+        )}
+        <OrderRating order={item} onRated={fetchHistory} />
 
         {/* Footer: Totals & Reorder (Visual) */}
         <View

@@ -4,12 +4,19 @@ import { ServiceLayout } from "@/components/ServiceLayout";
 import { useTheme } from "@/components/ThemeContext";
 import { ThemedLayout } from "@/components/ThemedLayout";
 import { useToast } from "@/components/ToastContext";
+import { OrderRating } from "@/components/canteen/OrderRating";
+import { OrderTimeline } from "@/components/canteen/OrderTimeline";
+import { cancelOrder } from "@/src/canteen/orderActions";
+import {
+  canCancel,
+  isTrackable,
+  OrderLifecycle,
+} from "@/src/canteen/orders";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import {
   addDoc,
   collection,
-  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -27,14 +34,13 @@ import {
 } from "react-native";
 import { auth, db } from "../../../../../../firebaseConfig";
 
-type Order = {
+type Order = OrderLifecycle & {
   id: string;
   userId: string;
   shopId: string;
   items: CanteenCartItem[];
   total: number;
   timestamp: any;
-  status: string;
 };
 
 const icon = "cart";
@@ -43,7 +49,7 @@ const title = "My Cart";
 const Index = () => {
   const [activeTab, setActiveTab] = useState<"cart" | "orders">("cart");
   const [orders, setOrders] = useState<Order[]>([]);
-  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [loadingOrders, setLoadingOrders] = useState(true);
   const [ordering, setOrdering] = useState(false);
   const { theme, isDarkMode } = useTheme();
   const {
@@ -72,21 +78,10 @@ const Index = () => {
     }
   }, [currentUser]);
 
-  // Load pending orders
-  useEffect(() => {
-    if (activeTab === "orders") {
-      loadPendingOrders();
-    }
-  }, [activeTab]);
-
   // Real-time listener for orders
   useEffect(() => {
-    const ordersRef = collection(db, "orders");
-    const q = query(
-      ordersRef,
-      where("userId", "==", userId),
-      where("status", "in", ["pending", "preparing", "Not Available"])
-    );
+    if (!userId) return;
+    const q = query(collection(db, "orders"), where("userId", "==", userId));
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const ordersList: Order[] = snapshot.docs
@@ -97,6 +92,7 @@ const Index = () => {
               ...doc.data(),
             } as Order)
         )
+        .filter((order) => isTrackable(order, Date.now()))
         .sort((a, b) => {
           // Sort by timestamp manually (newest first)
           const timeA = a.timestamp?.toMillis?.() || 0;
@@ -104,45 +100,15 @@ const Index = () => {
           return timeB - timeA;
         });
       setOrders(ordersList);
+      setLoadingOrders(false);
+    }, (error) => {
+      console.error("Error listening to orders:", error);
+      showToast("Failed to load orders", "error");
+      setLoadingOrders(false);
     });
 
     return () => unsubscribe();
   }, [userId]);
-
-  const loadPendingOrders = async () => {
-    try {
-      setLoadingOrders(true);
-      const ordersRef = collection(db, "orders");
-      const q = query(
-        ordersRef,
-        where("userId", "==", userId),
-        where("status", "in", ["pending", "preparing"])
-      );
-
-      const snapshot = await getDocs(q);
-      const ordersList: Order[] = snapshot.docs
-        .map(
-          (doc) =>
-            ({
-              id: doc.id,
-              ...doc.data(),
-            } as Order)
-        )
-        .sort((a, b) => {
-          // Sort by timestamp manually (newest first)
-          const timeA = a.timestamp?.toMillis?.() || 0;
-          const timeB = b.timestamp?.toMillis?.() || 0;
-          return timeB - timeA;
-        });
-
-      setOrders(ordersList);
-    } catch (error) {
-      console.log("Error loading orders:", error);
-      showToast("Failed to load orders", "error");
-    } finally {
-      setLoadingOrders(false);
-    }
-  };
 
   const handleIncrement = (itemId: string) => {
     const currentQuantity = cart[itemId]?.quantity || 0;
@@ -183,6 +149,29 @@ const Index = () => {
           text: 'Clear All',
           style: 'destructive',
           onPress: () => clearCart(),
+        },
+      ],
+    });
+  };
+
+  const handleCancelOrder = (order: Order) => {
+    showDialog({
+      title: 'Cancel Order',
+      message: 'Cancel this order? The shop has not started preparing it yet.',
+      buttons: [
+        { text: 'Keep Order', style: 'cancel' },
+        {
+          text: 'Cancel Order',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await cancelOrder(order.id);
+              showToast("Order cancelled", "success");
+            } catch (error) {
+              console.error("Error cancelling order:", error);
+              showToast("Could not cancel. The shop may have just accepted it.", "error");
+            }
+          },
         },
       ],
     });
@@ -319,28 +308,6 @@ const Index = () => {
       return date.toLocaleDateString() + " " + date.toLocaleTimeString();
     };
 
-    const getStatusColor = (status: string) => {
-      switch (status) {
-        case "pending":
-          return "#F59E0B";
-        case "preparing":
-          return "#10B981";
-        default:
-          return "#EF4444";
-      }
-    };
-
-    const getStatusIcon = (status: string) => {
-      switch (status) {
-        case "pending":
-          return "time-outline";
-        case "preparing":
-          return "restaurant-outline";
-        default:
-          return "checkmark-circle-outline";
-      }
-    };
-
     return (
       <View
         key={order.id}
@@ -356,27 +323,9 @@ const Index = () => {
               {formatDate(order.timestamp)}
             </Text>
           </View>
-          <View
-            style={[
-              styles.statusBadge,
-              { backgroundColor: `${getStatusColor(order.status)}20` },
-            ]}
-          >
-            <Ionicons
-              name={getStatusIcon(order.status)}
-              size={16}
-              color={getStatusColor(order.status)}
-            />
-            <Text
-              style={[
-                styles.statusText,
-                { color: getStatusColor(order.status) },
-              ]}
-            >
-              {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
-            </Text>
-          </View>
         </View>
+
+        <OrderTimeline order={order} />
 
         {/* Order Items */}
         <View style={styles.orderItems}>
@@ -401,6 +350,17 @@ const Index = () => {
             ₹{order.total.toFixed(2)}
           </Text>
         </View>
+
+        <OrderRating order={order} />
+
+        {canCancel(order) && (
+          <TouchableOpacity
+            style={styles.cancelOrderButton}
+            onPress={() => handleCancelOrder(order)}
+          >
+            <Text style={styles.cancelOrderText}>Cancel Order</Text>
+          </TouchableOpacity>
+        )}
       </View>
     );
   };
@@ -603,10 +563,10 @@ const Index = () => {
                     />
                   </View>
                   <Text style={[styles.emptyTitle, { color: theme.primaryText }]}>
-                    No Pending Orders
+                    No Active Orders
                   </Text>
                   <Text style={[styles.emptySubtitle, { color: theme.secondaryText }]}>
-                    Your pending orders will appear here.
+                    Orders in progress will appear here.
                   </Text>
                 </View>
               ) : (
@@ -627,6 +587,15 @@ const Index = () => {
 };
 
 const styles = StyleSheet.create({
+  cancelOrderButton: {
+    borderWidth: 1,
+    borderColor: "#EF4444",
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+    marginTop: 12,
+  },
+  cancelOrderText: { color: "#EF4444", fontWeight: "700" },
   container: {
     flex: 1,
     backgroundColor: "transparent",
@@ -824,18 +793,6 @@ const styles = StyleSheet.create({
   orderDate: {
     fontSize: 12,
     fontWeight: "500",
-  },
-  statusBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    gap: 4,
-  },
-  statusText: {
-    fontSize: 12,
-    fontWeight: "700",
   },
   orderItems: {
     gap: 8,
