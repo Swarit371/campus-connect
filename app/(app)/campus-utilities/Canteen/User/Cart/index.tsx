@@ -4,13 +4,20 @@ import { ServiceLayout } from "@/components/ServiceLayout";
 import { useTheme } from "@/components/ThemeContext";
 import { ThemedLayout } from "@/components/ThemedLayout";
 import { useToast } from "@/components/ToastContext";
+import { DeliveryDetailsForm } from "@/components/canteen/DeliveryDetailsForm";
 import { OrderRating } from "@/components/canteen/OrderRating";
 import { OrderTimeline } from "@/components/canteen/OrderTimeline";
+import {
+  findUnavailableItems,
+  loadDeliveryDetails,
+  saveDeliveryDetails,
+} from "@/src/canteen/checkout";
 import { cancelOrder } from "@/src/canteen/orderActions";
 import {
   canCancel,
   isTrackable,
   OrderLifecycle,
+  parseDeliveryDetails,
 } from "@/src/canteen/orders";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -77,6 +84,20 @@ const Index = () => {
       router.push("/LoginScreen");
     }
   }, [currentUser]);
+
+  // Delivery details, remembered from the last order
+  const [delivery, setDelivery] = useState({
+    userName: currentUser?.displayName ?? "",
+    Hostel: "",
+    PhoneNo: "",
+  });
+
+  useEffect(() => {
+    if (!userId) return;
+    loadDeliveryDetails(userId).then((saved) => {
+      if (saved) setDelivery(saved);
+    });
+  }, [userId]);
 
   // Real-time listener for orders
   useEffect(() => {
@@ -183,9 +204,16 @@ const Index = () => {
     const cartItems = getCartItems();
     const shopId = cartItems[0]?.shopId || "";
 
+    const parsed = parseDeliveryDetails(delivery);
+    if ("problem" in parsed) {
+      showToast(parsed.problem, "warning");
+      return;
+    }
+    const { details } = parsed;
+
     showDialog({
       title: 'Place Order',
-      message: `Total: ₹${getTotalPrice().toFixed(2)}\n\nConfirm your order?`,
+      message: `Total: ₹${getTotalPrice().toFixed(2)}\n\nDeliver to: ${details.Hostel}\n\nConfirm your order?`,
       buttons: [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -194,6 +222,15 @@ const Index = () => {
             try {
               setOrdering(true);
 
+              const unavailable = await findUnavailableItems(cartItems);
+              if (unavailable.length > 0) {
+                showToast(
+                  `No longer available: ${unavailable.join(", ")}. Remove from your cart to continue.`,
+                  "warning"
+                );
+                return;
+              }
+
               await addDoc(collection(db, "orders"), {
                 userId,
                 shopId,
@@ -201,7 +238,9 @@ const Index = () => {
                 total: getTotalPrice(),
                 timestamp: serverTimestamp(),
                 status: "pending",
+                ...details,
               });
+              await saveDeliveryDetails(userId, details);
 
               showToast("Order placed! Waiting for shop approval.", "success");
               clearCart();
@@ -465,8 +504,13 @@ const Index = () => {
                     style={styles.scrollView}
                     contentContainerStyle={styles.scrollContent}
                     showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
                   >
                     {cartItems.map(renderCartItem)}
+                    <DeliveryDetailsForm
+                      value={delivery}
+                      onChange={setDelivery}
+                    />
                   </ScrollView>
 
                   {/* Cart Summary */}

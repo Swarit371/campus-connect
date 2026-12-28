@@ -146,3 +146,33 @@ export function computeServiceHealth(orders: OrderLifecycle[]): ServiceHealth {
       .sort((a, b) => b.count - a.count),
   };
 }
+
+/** Where to deliver. Field names match what the vendor's order screen reads. */
+export interface DeliveryDetails {
+  userName: string;
+  Hostel: string;
+  PhoneNo: string;
+}
+
+export const DELIVERY_FIELD_MAX = 60;
+
+/** Trimmed details with a 10-digit phone number, or the problem to show the student. */
+export function parseDeliveryDetails(
+  input: DeliveryDetails
+): { details: DeliveryDetails } | { problem: string } {
+  const details = {
+    userName: input.userName.trim(),
+    Hostel: input.Hostel.trim(),
+    PhoneNo: input.PhoneNo.replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, ""),
+  };
+  if (!details.userName) return { problem: "Please enter your name" };
+  if (!details.Hostel) return { problem: "Please enter your hostel and room" };
+  if (details.PhoneNo.length !== 10) {
+    return { problem: "Please enter a 10-digit phone number" };
+  }
+  return { details };
+}
+
+/** Vendors set inStock; some older menu items use available instead. */
+export const isOnSale = (item: { available?: boolean; inStock?: boolean }) =>
+  item.available !== false && item.inStock !== false;

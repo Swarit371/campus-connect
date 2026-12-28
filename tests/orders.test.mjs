@@ -4,7 +4,9 @@ import {
   canCancel,
   canRate,
   computeServiceHealth,
+  isOnSale,
   isTrackable,
+  parseDeliveryDetails,
   promisedAt,
 } from "../src/canteen/orders.ts";
 
@@ -88,4 +90,29 @@ test("service health across a mix of orders", () => {
     { label: "Too many orders right now", count: 2 },
     { label: "No reason recorded", count: 1 },
   ]);
+});
+
+test("delivery details are trimmed and the phone number normalised", () => {
+  const input = { userName: " Asha ", Hostel: " BH1 204 ", PhoneNo: "" };
+  for (const PhoneNo of ["98765 43210", "+91 9876543210", "09876543210"]) {
+    assert.deepEqual(parseDeliveryDetails({ ...input, PhoneNo }), {
+      details: { userName: "Asha", Hostel: "BH1 204", PhoneNo: "9876543210" },
+    });
+  }
+  // A real number that happens to start with 91 keeps all ten digits.
+  const own = parseDeliveryDetails({ ...input, PhoneNo: "9198765432" });
+  assert.equal(own.details.PhoneNo, "9198765432");
+});
+
+test("missing or invalid delivery details are refused", () => {
+  const ok = { userName: "Asha", Hostel: "BH1", PhoneNo: "9876543210" };
+  for (const bad of [{ userName: " " }, { Hostel: "" }, { PhoneNo: "12345" }]) {
+    assert.ok("problem" in parseDeliveryDetails({ ...ok, ...bad }));
+  }
+});
+
+test("items are on sale unless marked otherwise", () => {
+  assert.equal(isOnSale({}), true);
+  assert.equal(isOnSale({ inStock: false }), false);
+  assert.equal(isOnSale({ available: false, inStock: true }), false);
 });

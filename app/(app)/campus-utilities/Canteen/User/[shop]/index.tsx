@@ -1,3 +1,4 @@
+import { isOnSale } from "@/src/canteen/orders";
 import { useCanteen } from "@/components/CanteenContext";
 import { ServiceLayout } from "@/components/ServiceLayout";
 import { useTheme } from "@/components/ThemeContext";
@@ -105,7 +106,7 @@ export default function Page() {
 
   const renderMenuItem = (item: MenuData) => {
     const quantity = cart[item.id]?.quantity || 0;
-    const isUnavailable = item.available === false || item.inStock === false;
+    const isUnavailable = !isOnSale(item);
 
     return (
       <View

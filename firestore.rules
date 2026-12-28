@@ -91,6 +91,13 @@ service cloud.firestore {
                next.ratedAt == request.time;
       }
       
+      // The vendor needs to know who to deliver to, and where
+      function hasDeliveryDetails(order) {
+        return order.userName is string && order.userName.size() > 0 && order.userName.size() <= 60 &&
+               order.Hostel is string && order.Hostel.size() > 0 && order.Hostel.size() <= 60 &&
+               order.PhoneNo is string && order.PhoneNo.matches('^[0-9]{10}$');
+      }
+      
       // Users can read their own orders, vendors can read orders for their shop
       allow read: if isAuthenticated() && (
         isOwner(resource.data.userId) || 
@@ -103,7 +110,9 @@ service cloud.firestore {
                        request.resource.data.userId == request.auth.uid &&
                        request.resource.data.status == 'pending' &&
                        request.resource.data.keys().hasOnly(
-                         ['userId', 'shopId', 'items', 'total', 'timestamp', 'status']);
+                         ['userId', 'shopId', 'items', 'total', 'timestamp', 'status',
+                          'userName', 'Hostel', 'PhoneNo']) &&
+                       hasDeliveryDetails(request.resource.data);
       
       // Vendors move orders forward; customers can cancel or rate their own
       allow update: if isAdmin() ||
