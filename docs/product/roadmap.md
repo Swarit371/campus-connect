@@ -2,8 +2,8 @@
 
 | When | What | Why then |
 |---|---|---|
-| **Now** | Tracking, ETA, cancel, rejection reasons, rating, service health | Fixes the basic journey and starts collecting data |
-| **Next** | User interviews and a one-shop pilot | Tests our assumptions before building more |
+| **Now** | Delivery details, tracking, ETA, cancel, rejection reasons, rating, service health | Fixes the basic journey and starts collecting data |
+| **Next** | User interviews, then a one-shop pilot | Tests our assumptions before building more |
 | **Next** | Push notifications for accepted, on the way and rejected | Useful once statuses are reliable. Needs a small backend so devices do not read each other's tokens. |
 | **Later** | Suggested ETA from past orders | Needs timing history from this release |
 | **Later** | Payments | High effort and needs college approval. Worth it only if ordering is reliable. |
