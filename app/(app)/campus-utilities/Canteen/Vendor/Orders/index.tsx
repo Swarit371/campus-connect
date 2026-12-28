@@ -75,6 +75,8 @@ interface Order {
   deliveredAt?: Timestamp;
   etaMinutes?: number;
   rejectionReason?: string;
+  rating?: number;
+  ratingComment?: string;
   total: number;
   items: OrderItem[];
   shopId?: string;
@@ -490,6 +492,17 @@ const OrdersScreen: React.FC = () => {
                   Promised within {item.etaMinutes} min of accepting
                 </Text>
               )}
+
+            {item.rating !== undefined && (
+              <View style={{ marginBottom: 12 }}>
+                <Text style={styles.sectionTitle}>
+                  Student rating: {item.rating} / 5
+                </Text>
+                {!!item.ratingComment && (
+                  <Text style={styles.previewText}>{item.ratingComment}</Text>
+                )}
+              </View>
+            )}
 
             {/* Customer Details */}
             <View style={styles.customerBox}>
