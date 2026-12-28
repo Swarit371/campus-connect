@@ -19,7 +19,7 @@ A cross-platform mobile app (Expo / React Native) that brings a college campus's
 - **Lost & Found** — report lost or found items with photo upload (Cloudinary), and track "my items"
 
 **Campus Utilities**
-- **Canteen** — student side: browse shop menus, manage a cart, check out, view order history; vendor side: manage inventory, fulfill incoming orders, view sales reports (charts via `react-native-chart-kit`)
+- **Canteen** — student side: browse shop menus, manage a cart, check out, track orders live with an expected delivery time, cancel before acceptance, rate deliveries, view order history; vendor side: manage inventory, accept orders with a delivery time or reject with a reason, view sales and service health reports (charts via `react-native-chart-kit`). See the [product case study](docs/product/README.md)
 - **Sports** — equipment inventory, rent/return requests, request approvals, coach attendance & entry logs, and QR-code-based entry scanning (`expo-camera` + `react-native-qrcode-svg`)
 - **Cycle rental** and **night delivery** sections
 
@@ -126,6 +126,12 @@ From the Expo CLI output you can open the app in:
 - an Android emulator (`npx expo start --android` / press `a`)
 - an iOS simulator (`npx expo start --ios` / press `i`, macOS only)
 - a web browser (`npx expo start --web` / press `w`)
+
+### Tests
+
+```bash
+npm test   # canteen order rules and metrics; needs Node 22.18+
+```
 
 ### Building
 
