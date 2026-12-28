@@ -2,17 +2,27 @@ import { ServiceLayout } from "@/components/ServiceLayout";
 import { ThemedLayout } from "@/components/ThemedLayout";
 import { useToast } from "@/components/ToastContext";
 import { auth, db } from "@/firebaseConfig";
+import {
+    acceptOrder,
+    deliverOrder,
+    dispatchOrder,
+    rejectOrder,
+} from "@/src/canteen/orderActions";
+import {
+    ETA_OPTIONS,
+    REJECTION_REASONS,
+    RejectionReason,
+    rejectionLabel,
+} from "@/src/canteen/orders";
+import { getVendorShopId, isVendorUser } from "@/src/canteen/vendorShop";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import {
     collection,
-    doc,
-    getDocs,
+    onSnapshot,
     query,
     Timestamp,
-    updateDoc,
     where,
-    writeBatch,
 } from "firebase/firestore";
 import React, { JSX, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -23,7 +33,6 @@ import {
     Linking,
     Modal,
     Platform,
-    RefreshControl,
     ScrollView,
     StyleSheet,
     Text,
@@ -64,6 +73,8 @@ interface Order {
   status: OrderStatus;
   timestamp: Timestamp;
   deliveredAt?: Timestamp;
+  etaMinutes?: number;
+  rejectionReason?: string;
   total: number;
   items: OrderItem[];
   shopId?: string;
@@ -89,7 +100,6 @@ interface StatusCounts {
 const OrdersScreen: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   // Tab State
@@ -102,12 +112,15 @@ const OrdersScreen: React.FC = () => {
   const [orderToReject, setOrderToReject] = useState<Order | null>(null);
   const [rejectLoading, setRejectLoading] = useState(false);
 
+  // --- Accept Modal State ---
+  const [orderToAccept, setOrderToAccept] = useState<Order | null>(null);
+
   const { showToast } = useToast();
   const router = useRouter();
 
   // Get authenticated user and verify vendor status
   const currentUser = auth.currentUser;
-  const [userId, setUserId] = useState<string>("");
+  const [shopId, setShopId] = useState<string>("");
   const [isVendor, setIsVendor] = useState<boolean>(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
 
@@ -122,17 +135,14 @@ const OrdersScreen: React.FC = () => {
 
       try {
         // Get custom claims to check vendor status
-        const idTokenResult = await currentUser.getIdTokenResult();
-        const isVendorUser = idTokenResult.claims.vendor === true;
-        
-        if (!isVendorUser) {
+        if (!(await isVendorUser(currentUser))) {
           showToast("Access denied: Vendor privileges required", "error");
           router.back();
           return;
         }
 
         setIsVendor(true);
-        setUserId(currentUser.uid);
+        setShopId(await getVendorShopId(currentUser.uid));
       } catch (error) {
         console.error("Error checking vendor status:", error);
         showToast("Authentication error", "error");
@@ -233,50 +243,46 @@ const OrdersScreen: React.FC = () => {
     return Object.entries(summary).map(([name, count]) => ({ name, count }));
   }, [orders]);
 
-  // --- Data Fetching ---
-  const fetchOrders = async (): Promise<void> => {
+  // --- Live Orders ---
+  useEffect(() => {
+    if (!shopId) return;
+    const q = query(collection(db, "orders"), where("shopId", "==", shopId));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const allOrders: Order[] = snapshot.docs.map((doc) => ({
+          ...(doc.data({ serverTimestamps: "estimate" }) as Omit<Order, "id">),
+          id: doc.id,
+        }));
+        setOrders(
+          allOrders.sort(
+            (a, b) => b.timestamp.toMillis() - a.timestamp.toMillis()
+          )
+        );
+        setLoading(false);
+      },
+      (error) => {
+        console.error("Error listening to orders:", error);
+        showToast("Could not load orders", "error");
+        setLoading(false);
+      }
+    );
+  }, [shopId]);
+
+  // --- ACTION HANDLERS ---
+  const runStep = async (step: Promise<void>): Promise<void> => {
     try {
-      const ordersRef = collection(db, "orders");
-      const q = query(ordersRef, where("shopId", "==", userId));
-      const snapshot = await getDocs(q);
-      const allOrders: Order[] = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...(doc.data() as Omit<Order, "id">),
-      }));
-      setOrders(
-        allOrders.sort(
-          (a, b) => b.timestamp.toMillis() - a.timestamp.toMillis()
-        )
-      );
+      await step;
     } catch (error) {
-      console.error("Error fetching orders:", error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      console.error("Error updating order:", error);
+      showToast("Could not update. The order may have been cancelled.", "error");
     }
   };
 
-  useEffect(() => {
-    if (userId) fetchOrders();
-  }, [userId]);
-
-  // --- ACTION HANDLERS ---
-  const updateStatus = async (
-    orderId: string,
-    newStatus: OrderStatus
-  ): Promise<void> => {
-    try {
-      setLoading(true);
-      const updateData: any = { status: newStatus };
-      if (newStatus === "delivered") {
-        updateData.deliveredAt = Timestamp.now();
-      }
-      await updateDoc(doc(db, "orders", orderId), updateData);
-      await fetchOrders();
-    } catch (error) {
-      console.error("Error updating status:", error);
-      setLoading(false);
-    }
+  const confirmAccept = (etaMinutes: number) => {
+    if (!orderToAccept) return;
+    runStep(acceptOrder(orderToAccept.id, etaMinutes));
+    setOrderToAccept(null);
   };
 
   const onRejectPress = (order: Order) => {
@@ -284,25 +290,13 @@ const OrdersScreen: React.FC = () => {
     setRejectModalVisible(true);
   };
 
-  const confirmReject = async (markOutOfStock: boolean) => {
+  const confirmReject = async (reason: RejectionReason) => {
     if (!orderToReject) return;
     try {
       setRejectLoading(true);
-      const batch = writeBatch(db);
-      const orderRef = doc(db, "orders", orderToReject.id);
-      batch.update(orderRef, { status: "rejected" });
-      if (markOutOfStock) {
-        orderToReject.items.forEach((item) => {
-          if (item.id) {
-            const productRef = doc(db, "shops", userId, "menu", item.id);
-            batch.update(productRef, { inStock: false });
-          }
-        });
-      }
-      await batch.commit();
+      await rejectOrder(orderToReject, shopId, reason);
       setRejectModalVisible(false);
       setOrderToReject(null);
-      await fetchOrders();
     } catch (error) {
       console.error("Error rejecting order:", error);
       showToast("Could not reject order", "error");
@@ -485,6 +479,18 @@ const OrdersScreen: React.FC = () => {
               </View>
             )}
 
+            {item.status === "rejected" && item.rejectionReason && (
+              <Text style={[styles.rejectText, { marginBottom: 12 }]}>
+                {rejectionLabel(item.rejectionReason)}
+              </Text>
+            )}
+            {(item.status === "preparing" || item.status === "delivering") &&
+              item.etaMinutes && (
+                <Text style={[styles.orderDate, { marginBottom: 12 }]}>
+                  Promised within {item.etaMinutes} min of accepting
+                </Text>
+              )}
+
             {/* Customer Details */}
             <View style={styles.customerBox}>
               <View style={styles.customerHeader}>
@@ -539,7 +545,7 @@ const OrdersScreen: React.FC = () => {
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.actionBtn, styles.acceptBtn]}
-                  onPress={() => updateStatus(item.id, "preparing")}
+                  onPress={() => setOrderToAccept(item)}
                 >
                   <Text style={styles.acceptText}>Accept & Prepare</Text>
                 </TouchableOpacity>
@@ -551,7 +557,7 @@ const OrdersScreen: React.FC = () => {
               <View style={{ gap: 12, marginTop: 12 }}>
                 <TouchableOpacity
                   style={[styles.actionBtn, styles.routeBtn]}
-                  onPress={() => updateStatus(item.id, "delivering")}
+                  onPress={() => runStep(dispatchOrder(item.id))}
                 >
                   <Ionicons name="bicycle" size={20} color="#FFF" />
                   <Text style={styles.acceptText}>Mark Out for Delivery</Text>
@@ -579,7 +585,7 @@ const OrdersScreen: React.FC = () => {
             {isVendor && item.status === "delivering" && (
               <TouchableOpacity
                 style={[styles.actionBtn, styles.completeBtn]}
-                onPress={() => updateStatus(item.id, "delivered")}
+                onPress={() => runStep(deliverOrder(item.id))}
               >
                 <Ionicons name="checkmark-done-circle" size={20} color="#FFF" />
                 <Text style={styles.acceptText}>Mark as Delivered</Text>
@@ -591,7 +597,7 @@ const OrdersScreen: React.FC = () => {
     );
   };
 
-  if (loading && !refreshing) {
+  if (loading) {
     return (
       <ThemedLayout>
         <ServiceLayout icon="pizza" title="Orders">
@@ -645,17 +651,41 @@ const OrdersScreen: React.FC = () => {
               <Text style={styles.emptyTitle}>No {activeTab} orders</Text>
             </View>
           }
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => {
-                setRefreshing(true);
-                fetchOrders();
-              }}
-              colors={["#FF6B35"]}
-            />
-          }
         />
+
+        {/* --- ACCEPT MODAL --- */}
+        <Modal
+          visible={orderToAccept !== null}
+          transparent={true}
+          animationType="fade"
+          onRequestClose={() => setOrderToAccept(null)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalContent}>
+              <Text style={styles.modalTitle}>Delivery time</Text>
+              <Text style={styles.modalSubMessage}>
+                How long until this order reaches the student?
+              </Text>
+              <View style={styles.modalActions}>
+                {ETA_OPTIONS.map((eta) => (
+                  <TouchableOpacity
+                    key={eta}
+                    style={[styles.modalBtn, styles.modalBtnPrimary]}
+                    onPress={() => confirmAccept(eta)}
+                  >
+                    <Text style={styles.modalBtnTextPrimary}>{eta} min</Text>
+                  </TouchableOpacity>
+                ))}
+                <TouchableOpacity
+                  style={{ marginTop: 10 }}
+                  onPress={() => setOrderToAccept(null)}
+                >
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
 
         {/* --- REJECT MODAL --- */}
         <Modal
@@ -677,7 +707,7 @@ const OrdersScreen: React.FC = () => {
               </Text>
 
               <Text style={styles.modalSubMessage}>
-                Are the items in this order currently Out of Stock?
+                Why? The student will see this reason. Choosing out of stock also hides these items from your menu.
               </Text>
 
               {rejectLoading ? (
@@ -688,23 +718,19 @@ const OrdersScreen: React.FC = () => {
                 />
               ) : (
                 <View style={styles.modalActions}>
-                  <TouchableOpacity
-                    style={[styles.modalBtn, styles.modalBtnSecondary]}
-                    onPress={() => confirmReject(true)}
-                  >
-                    <Text style={styles.modalBtnTextSecondary}>
-                      Yes, Mark Out of Stock
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.modalBtn, styles.modalBtnPrimary]}
-                    onPress={() => confirmReject(false)}
-                  >
-                    <Text style={styles.modalBtnTextPrimary}>
-                      No, Just Reject
-                    </Text>
-                  </TouchableOpacity>
+                  {(Object.keys(REJECTION_REASONS) as RejectionReason[]).map(
+                    (reason) => (
+                      <TouchableOpacity
+                        key={reason}
+                        style={[styles.modalBtn, styles.modalBtnPrimary]}
+                        onPress={() => confirmReject(reason)}
+                      >
+                        <Text style={styles.modalBtnTextPrimary}>
+                          {REJECTION_REASONS[reason]}
+                        </Text>
+                      </TouchableOpacity>
+                    )
+                  )}
 
                   <TouchableOpacity
                     style={{ marginTop: 10 }}
@@ -1041,8 +1067,6 @@ const styles = StyleSheet.create({
   },
   modalBtnPrimary: { backgroundColor: "#F3F4F6" },
   modalBtnTextPrimary: { color: "#374151", fontWeight: "700", fontSize: 15 },
-  modalBtnSecondary: { backgroundColor: "#EF4444" },
-  modalBtnTextSecondary: { color: "#FFF", fontWeight: "700", fontSize: 15 },
   cancelText: {
     color: "#9CA3AF",
     fontWeight: "600",
