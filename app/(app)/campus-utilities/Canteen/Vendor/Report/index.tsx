@@ -22,6 +22,9 @@ import {
 } from "firebase/firestore";
 import { db } from "@/firebaseConfig";
 import { useTheme } from "@/components/ThemeContext";
+import { ServiceHealthCard } from "@/components/canteen/ServiceHealthCard";
+import { computeServiceHealth, OrderLifecycle } from "@/src/canteen/orders";
+import { useVendorShopId } from "@/src/canteen/vendorShop";
 
 // --- Types ---
 type TimeFilter = "today" | "week" | "month";
@@ -43,7 +46,7 @@ type OrderStatus =
   | "rejected"
   | "completed";
 
-interface Order {
+interface Order extends OrderLifecycle {
   id: string;
   status: OrderStatus;
   timestamp: Timestamp;
@@ -68,12 +71,13 @@ const screenWidth = Dimensions.get("window").width;
 
 const AnalyticsScreen = () => {
   const { theme } = useTheme();
-  const userId = "uMs7DQkbWE4jLLnUHxYQ"; // Replace with dynamic ID
+  const { shopId, failed } = useVendorShopId();
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<TimeFilter>("week");
   const [allOrders, setAllOrders] = useState<Order[]>([]);
+  const [health, setHealth] = useState(() => computeServiceHealth([]));
   const [stats, setStats] = useState<AnalyticsData>({
     totalRevenue: 0,
     totalOrders: 0,
@@ -157,14 +161,16 @@ const AnalyticsScreen = () => {
     );
 
     calculateAnalytics(filtered);
+    setHealth(computeServiceHealth(filtered));
   };
 
   // --- Fetch Logic ---
   // --- Fetch Logic ---
   const fetchAllOrders = async () => {
+    if (!shopId) return;
     try {
       const ordersRef = collection(db, "orders");
-      const q = query(ordersRef, where("shopId", "==", userId));
+      const q = query(ordersRef, where("shopId", "==", shopId));
       const snapshot = await getDocs(q);
 
       // FIX: Add 'as Order[]' at the end to tell TS this data matches your interface
@@ -183,8 +189,12 @@ const AnalyticsScreen = () => {
   };
 
   useEffect(() => {
-    fetchAllOrders(); // Only fetch once on mount
-  }, []);
+    fetchAllOrders();
+  }, [shopId]);
+
+  useEffect(() => {
+    if (failed) setLoading(false);
+  }, [failed]);
 
   useEffect(() => {
     applyFilter(allOrders, filter);
@@ -290,6 +300,8 @@ const AnalyticsScreen = () => {
                   theme={theme}
                 />
               </View>
+
+              <ServiceHealthCard health={health} />
 
               {/* --- Chart Section --- */}
               <View
