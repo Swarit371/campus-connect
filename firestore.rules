@@ -38,40 +38,103 @@ service cloud.firestore {
     
     // ===== Canteen Orders =====
     
+    // A shop belongs to the user named in its vendorId, or is keyed by the vendor's uid
+    function ownsShop(shopId) {
+      return isAuthenticated() && (
+        request.auth.uid == shopId ||
+        get(/databases/$(database)/documents/shops/$(shopId)).data.get('vendorId', '') == request.auth.uid
+      );
+    }
+    
+    // Keep statuses, ETAs and reasons in sync with src/canteen/orders.ts
     match /orders/{orderId} {
+      function changesOnly(fields) {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+      }
+      
+      function moves(from, to) {
+        return resource.data.status in from && request.resource.data.status == to;
+      }
+      
+      function vendorStep() {
+        let next = request.resource.data;
+        return (moves(['pending'], 'preparing') &&
+                changesOnly(['status', 'acceptedAt', 'etaMinutes']) &&
+                next.acceptedAt == request.time &&
+                next.etaMinutes in [10, 20, 30, 45]) ||
+               (moves(['preparing'], 'delivering') &&
+                changesOnly(['status', 'dispatchedAt']) &&
+                next.dispatchedAt == request.time) ||
+               (moves(['delivering'], 'delivered') &&
+                changesOnly(['status', 'deliveredAt']) &&
+                next.deliveredAt == request.time) ||
+               (moves(['pending', 'preparing'], 'rejected') &&
+                changesOnly(['status', 'rejectedAt', 'rejectionReason']) &&
+                next.rejectedAt == request.time &&
+                next.rejectionReason in ['out_of_stock', 'closed', 'too_busy', 'other']);
+      }
+      
+      function customerCancels() {
+        return moves(['pending'], 'cancelled') &&
+               changesOnly(['status', 'cancelledAt']) &&
+               request.resource.data.cancelledAt == request.time;
+      }
+      
+      // One rating per order, only once it has been delivered
+      function customerRates() {
+        let next = request.resource.data;
+        return resource.data.status == 'delivered' &&
+               !('rating' in resource.data) &&
+               changesOnly(['rating', 'ratingComment', 'ratedAt']) &&
+               next.rating is int && next.rating >= 1 && next.rating <= 5 &&
+               next.ratingComment is string && next.ratingComment.size() <= 300 &&
+               next.ratedAt == request.time;
+      }
+      
       // Users can read their own orders, vendors can read orders for their shop
       allow read: if isAuthenticated() && (
         isOwner(resource.data.userId) || 
-        isOwner(resource.data.shopId) ||
-        isAdmin()
+        isAdmin() ||
+        ownsShop(resource.data.shopId)
       );
       
-      // Only authenticated users can create orders with their own userId
+      // Users create their own orders, without pre-filling later steps
       allow create: if isAuthenticated() && 
                        request.resource.data.userId == request.auth.uid &&
-                       request.resource.data.status == 'pending';
+                       request.resource.data.status == 'pending' &&
+                       request.resource.data.keys().hasOnly(
+                         ['userId', 'shopId', 'items', 'total', 'timestamp', 'status']);
       
-      // Only vendors can update orders for their shop
-      allow update: if isAuthenticated() && (
-        isOwner(resource.data.shopId) ||
-        isAdmin()
-      );
+      // Vendors move orders forward; customers can cancel or rate their own
+      allow update: if isAdmin() ||
+        (isOwner(resource.data.userId) && (customerCancels() || customerRates())) ||
+        (vendorStep() && ownsShop(resource.data.shopId));
       
       // Never allow deletion - keep for records
       allow delete: if false;
     }
     
-    // ===== Shop Menus =====
+    // ===== Shops and Menus =====
+    
+    match /shops/{shopId} {
+      // Anyone authenticated can browse shops
+      allow read: if isAuthenticated();
+      
+      // Vendors can only open or close their own shop
+      allow update: if isAdmin() || (
+        ownsShop(shopId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+      );
+      
+      allow create, delete: if isAdmin();
+    }
     
     match /shops/{shopId}/menu/{itemId} {
       // Anyone authenticated can read menus
       allow read: if isAuthenticated();
       
       // Only the shop owner can modify their menu
-      allow write: if isAuthenticated() && (
-        isOwner(shopId) ||
-        isAdmin()
-      );
+      allow write: if isAdmin() || ownsShop(shopId);
     }
     
     // ===== Sports Equipment =====
