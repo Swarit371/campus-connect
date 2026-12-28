@@ -4,6 +4,7 @@ import { useTheme } from "@/components/ThemeContext";
 import { ThemedLayout } from "@/components/ThemedLayout";
 import { useToast } from "@/components/ToastContext";
 import { db } from "@/firebaseConfig";
+import { useVendorShopId } from "@/src/canteen/vendorShop";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -73,12 +74,13 @@ const InventoryScreen = () => {
   });
   const [adding, setAdding] = useState(false);
 
-  const userId = "uMs7DQkbWE4jLLnUHxYQ"; 
+  const { shopId, failed } = useVendorShopId();
 
   // --- Data Fetching ---
   const fetchMenu = async () => {
+    if (!shopId) return;
     try {
-      const menuRef = collection(db, "shops", userId, "menu");
+      const menuRef = collection(db, "shops", shopId, "menu");
       const snapshot = await getDocs(menuRef);
       const items = snapshot.docs.map((doc) => ({
         id: doc.id,
@@ -96,9 +98,17 @@ const InventoryScreen = () => {
 
   useEffect(() => {
     fetchMenu();
-  }, []);
+  }, [shopId]);
+
+  useEffect(() => {
+    if (failed) {
+      showToast("Could not find your shop", "error");
+      setLoading(false);
+    }
+  }, [failed]);
 
   const toggleStock = async (itemId: string, currentStatus: boolean) => {
+    if (!shopId) return;
     const newStatus = !currentStatus;
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     
@@ -109,7 +119,7 @@ const InventoryScreen = () => {
     );
 
     try {
-      const itemRef = doc(db, "shops", userId, "menu", itemId);
+      const itemRef = doc(db, "shops", shopId, "menu", itemId);
       await updateDoc(itemRef, { inStock: newStatus });
     } catch (error) {
       console.error("Error updating stock:", error);
@@ -168,6 +178,10 @@ const InventoryScreen = () => {
 
   // --- Add Item Logic ---
   const handleAddItem = async () => {
+    if (!shopId) {
+      showToast("Could not find your shop", "error");
+      return;
+    }
     if (!newItem.name || !newItem.price) {
       showToast("Please enter Item Name and Price", "warning");
       return;
@@ -190,7 +204,7 @@ const InventoryScreen = () => {
         inStock: true,
       };
 
-      const docRef = await addDoc(collection(db, "shops", userId, "menu"), payload);
+      const docRef = await addDoc(collection(db, "shops", shopId, "menu"), payload);
       const createdItem: MenuItem = { id: docRef.id, ...payload } as MenuItem;
       setMenuItems((prev) => [...prev, createdItem]);
       

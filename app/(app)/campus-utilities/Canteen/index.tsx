@@ -6,14 +6,14 @@ import {
   collection,
   CollectionReference,
   doc,
+  getDoc,
   getDocs,
-  query,
   serverTimestamp,
-  updateDoc,
-  where
+  updateDoc
 } from "firebase/firestore";
 import React, { useEffect, useState } from "react";
 import { StyleSheet, Switch, Text, View } from "react-native";
+import { getVendorShopId, isVendorUser } from "@/src/canteen/vendorShop";
 import { auth, db } from "../../../../firebaseConfig";
 
 interface shop {
@@ -27,9 +27,7 @@ export default function NightDeliverySection() {
   const [shopData, setShopData] = useState<shop[]>([]);
   const [isUser, setIsUser] = useState(false);
   const [isVendor, setIsVendor] = useState(false);
-  const [vendorShopId, setVendorShopId] = useState<string | null>(
-    "uMs7DQkbWE4jLLnUHxYQ"
-  );
+  const [vendorShopId, setVendorShopId] = useState<string | null>(null);
   const [shopStatus, setShopStatus] = useState(false);
   const { theme } = useTheme()
 
@@ -70,12 +68,12 @@ export default function NightDeliverySection() {
     const checkAdminStatus = async () => {
       const user = auth.currentUser;
       if (user) {
-        const tokenResult = await user.getIdTokenResult();
-        setIsUser(tokenResult.claims.Vendor !== true);
-        setIsVendor(tokenResult.claims.Vendor === true);
+        const vendor = await isVendorUser(user);
+        setIsUser(!vendor);
+        setIsVendor(vendor);
 
         // If vendor, fetch their shop ID
-        if (tokenResult.claims.Vendor === true) {
+        if (vendor) {
           await fetchVendorShop(user.uid);
         }
       }
@@ -96,12 +94,11 @@ export default function NightDeliverySection() {
 
   const fetchVendorShop = async (userId: string) => {
     try {
-      const shopRef = collection(db, "shops");
-      const q = query(shopRef, where("vendorId", "==", userId));
-      const snapshot = await getDocs(q);
+      const shopDoc = await getDoc(
+        doc(db, "shops", await getVendorShopId(userId))
+      );
 
-      if (!snapshot.empty) {
-        const shopDoc = snapshot.docs[0];
+      if (shopDoc.exists()) {
         const shopData = shopDoc.data() as Omit<shop, "id">;
 
         setVendorShopId(shopDoc.id);

@@ -32,6 +32,7 @@ type MenuData = {
   image?: string;
   img?: string;
   available?: boolean;
+  inStock?: boolean;
 };
 
 export default function Page() {
@@ -104,7 +105,7 @@ export default function Page() {
 
   const renderMenuItem = (item: MenuData) => {
     const quantity = cart[item.id]?.quantity || 0;
-    const isUnavailable = item.available === false;
+    const isUnavailable = item.available === false || item.inStock === false;
 
     return (
       <View
